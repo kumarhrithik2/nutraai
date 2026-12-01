@@ -1,0 +1,38 @@
+# --- Core framework ---
+Django>=5.2,<5.3
+djangorestframework>=3.16
+adrf>=0.1.9
+djangorestframework-simplejwt>=5.5
+django-filter>=25.1
+drf-spectacular>=0.28
+django-cors-headers>=4.7
+django-environ>=0.12
+django-otp>=1.5
+
+# --- Database (MySQL 8) ---
+mysqlclient>=2.2
+
+# --- HTTP client, imaging ---
+httpx>=0.28
+Pillow>=11
+
+# --- Background tasks / cache ---
+celery[redis]>=5.5
+redis>=5.2
+
+# --- Static files / media storage ---
+whitenoise>=6.9
+django-storages[s3]>=1.14
+
+# --- Time zone data (required on slim images for TIME_ZONE=Asia/Kolkata) ---
+tzdata>=2024.2
+
+# --- Production server ---
+gunicorn>=23.0
+uvicorn[standard]>=0.34
+uvicorn-worker>=0.3
+
+# --- Testing / linting ---
+pytest>=8.3
+pytest-django>=4.9
+ruff>=0.8

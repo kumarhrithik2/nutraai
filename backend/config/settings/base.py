@@ -106,17 +106,16 @@ def build_databases(engine: str) -> dict:
                 "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
                 **({"ssl": {"ca": env("DB_SSL_CA")}} if env("DB_SSL_CA", default="") else {}),
             },
+            "TEST": {
+                "NAME": env("DB_TEST_NAME", default="test_" + env("DB_NAME", default="nutraai")),
+                "CHARSET": "utf8mb4",
+                "COLLATION": "utf8mb4_unicode_ci",
+            },
         }
     }
 
 
-# DATABASES = build_databases(env("DB_ENGINE", default="mysql"))
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
-}
+DATABASES = build_databases(env("DB_ENGINE", default="mysql"))
 
 
 # --------------------------------------------------------------------------- cache

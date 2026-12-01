@@ -1,4 +1,4 @@
-"""Used by pytest. SQLite by default; set TEST_DB_ENGINE=mysql in CI to test against MySQL."""
+"""Used by pytest. MySQL by default; set TEST_DB_ENGINE=sqlite for a quick in-memory run."""
 import tempfile
 from pathlib import Path
 
@@ -10,7 +10,7 @@ DEBUG = False
 SECRET_KEY = "test-secret-key-test-secret-key-test-secret-key-0123456789"
 ALLOWED_HOSTS = ["testserver", "localhost"]
 
-DATABASES = build_databases(env("TEST_DB_ENGINE", default="sqlite"))
+DATABASES = build_databases(env("TEST_DB_ENGINE", default="mysql"))
 if DATABASES["default"]["ENGINE"].endswith("sqlite3"):
     DATABASES["default"]["NAME"] = ":memory:"
 
