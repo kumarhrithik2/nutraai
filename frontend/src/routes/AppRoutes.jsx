@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import AppErrorBoundary from '../components/layout/AppErrorBoundary.jsx'
 import DashboardLayout from '../components/layout/DashboardLayout.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -42,11 +42,27 @@ const AdminAnalyticsPage = lazy(() => import('../pages/admin/AdminAnalyticsPage.
 const AdminSettingsPage = lazy(() => import('../pages/admin/AdminSettingsPage.jsx'))
 
 function DashboardWorkspace() {
-  const { isAuthenticated, isLoading, isPreviewMode } = useAuth()
+  const { isAuthenticated, isLoading, isPreviewMode, user } = useAuth()
 
-  if (isPreviewMode || isAuthenticated) return <DashboardLayout />
+  if (isPreviewMode) return <DashboardLayout />
   if (isLoading) return <div className="screen-loading" role="status">Restoring your account session…</div>
-  return <Navigate to="/login" replace />
+  if (!isAuthenticated) return <Navigate to="/login" replace />
+  // Administrators must use the standalone Admin Portal, never the customer dashboard.
+  if (user?.role === 'admin') return <Navigate to="/admin" replace />
+  return <DashboardLayout />
+}
+
+function ProtectedProductDetails() {
+  const { isAuthenticated, isLoading: isAuthLoading } = useAuth()
+  const { slug } = useParams()
+  const navigate = useNavigate()
+
+  if (isAuthLoading) return <div className="screen-loading" role="status">Restoring your session…</div>
+    if (!isAuthenticated) {
+      navigate(`/register?next=/dashboard/product/${encodeURIComponent(slug || '')}`, { replace: true })
+      return null
+    }
+  return <ProductDetailsPage />
 }
 
 function AppRoutes() {
@@ -57,7 +73,7 @@ function AppRoutes() {
           <Route path="/" element={<HomePage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/products" element={<ProductsPage />} />
-          <Route path="/products/:slug" element={<ProductDetailsPage />} />
+          <Route path="/products/:slug" element={<ProtectedProductDetails />} />
           <Route path="/how-it-works" element={<HowItWorksPage />} />
           <Route path="/membership" element={<MembershipPage />} />
           <Route path="/contact" element={<ContactPage />} />
@@ -82,6 +98,7 @@ function AppRoutes() {
             <Route path="orders" element={<OrdersPage />} />
             <Route path="orders/:orderId" element={<OrderDetailsPage />} />
             <Route path="subscriptions" element={<SubscriptionDashboard />} />
+            <Route path="product/:slug" element={<ProductDetailsPage />} />
             <Route path="subscriptions/membership" element={<Navigate to="/dashboard/subscriptions" replace />} />
             <Route path="subscriptions/supplements" element={<Navigate to="/dashboard/subscriptions" replace />} />
             <Route path="subscriptions/billing" element={<Navigate to="/dashboard/subscriptions" replace />} />

@@ -3,8 +3,18 @@
 
 /* ---------- Shell ---------- */
 .admin-shell {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--admin-workspace);
   color: var(--admin-text);
+}
+
+@media (min-width: 768px) {
+  .admin-shell {
+    flex-direction: row;
+  }
 }
 
 .admin-shell h1,
@@ -400,8 +410,34 @@
 .admin-sidebar {
   width: 260px;
   flex-shrink: 0;
-  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   transition: width 0.28s ease;
+}
+
+@media (min-width: 768px) {
+  .admin-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    overflow: hidden;
+  }
+}
+
+.admin-content-wrap {
+  margin-left: 0;
+}
+
+@media (min-width: 768px) {
+  .admin-content-wrap {
+    margin-left: 260px;
+  }
+
+  .admin-sidebar--collapsed ~ .admin-content-wrap {
+    margin-left: 64px;
+  }
 }
 
 .admin-sidebar--collapsed {
@@ -599,6 +635,36 @@
 .admin-shell:not(.admin-shell--dark) > div > header {
   background: #ffffff !important;
   border-color: #e5eae3 !important;
+}
+
+/* Light mode sidebar text - readable on dark green sidebar backgrounds */
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .text-white {
+  color: #F5EBDD !important;
+}
+
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .admin-nav__link--inactive-light {
+  color: #C6A36B !important;
+}
+
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .admin-store-link span {
+  color: #C6A36B !important;
+}
+
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .admin-user-card .text-\[\#173d32\] {
+  color: #F5EBDD !important;
+}
+
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .admin-user-card .text-\[\#718078\] {
+  color: #B9AA98 !important;
+}
+
+.admin-shell:not(.admin-shell--dark) .admin-sidebar--light .admin-user-card button {
+  color: #B9AA98 !important;
+}
+
+/* Light mode header Customer Marketplace - contrast on white background */
+.admin-shell:not(.admin-shell--dark) .admin-shell > div > header .border-\[\#d6ded5\] {
+  border-color: #9bb0a6 !important;
 }
 
 /* Animation utility classes */

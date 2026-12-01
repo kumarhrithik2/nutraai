@@ -104,3 +104,34 @@ export async function getRecommendation(id) {
 export async function sendRecommendationFeedback(recommendationId, itemId, action) {
   await apiClient.post(`/recommendations/${recommendationId}/feedback/`, { item_id: itemId, action })
 }
+
+/**
+ * Purpose: the wellness knowledge base (categories, conditions, nutrients).
+ * Endpoint: GET /wellness/knowledge-base/
+ * Returns: Promise<{ slug, name, description, order, condition_mappings: [...] }[]>
+ */
+export async function getWellnessKnowledgeBase() {
+  const { data } = await apiClient.get('/wellness/knowledge-base/')
+  return data
+}
+
+/**
+ * Purpose: set completion of a wellness activity for today.
+ * Endpoint: POST /wellness/activities/{activityId}/complete/
+ * Params: activityId: number, completed: boolean (omit to toggle server-side)
+ * Returns: Promise<{ id, activity, activity_title, activity_goal, plan, date, completed, completed_at }>
+ */
+export async function toggleActivityCompletion(activityId, completed) {
+  const { data } = await apiClient.post(`/wellness/activities/${activityId}/complete/`, { completed })
+  return data
+}
+
+/**
+ * Purpose: the latest weekly wellness report.
+ * Endpoint: GET /wellness/weekly-report/
+ * Returns: Promise<object>
+ */
+export async function getWeeklyReport() {
+  const { data } = await apiClient.get('/wellness/weekly-report/')
+  return data
+}

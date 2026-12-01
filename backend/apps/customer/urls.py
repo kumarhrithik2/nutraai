@@ -15,4 +15,7 @@ urlpatterns = [
     path("reports/latest/", views.WellnessReportView.as_view(), name="wellness-report"),
     path("wellness-plan/", views.WellnessPlanView.as_view(), name="wellness-plan"),
     path("assistant/messages/", views.AssistantMessageView.as_view(), name="assistant-messages"),
+    path("wellness/knowledge-base/", views.WellnessKnowledgeBaseView.as_view(), name="wellness-knowledge-base"),
+    path("wellness/activities/<int:activity_id>/complete/", views.WellnessActivityCompletionView.as_view(), name="wellness-activity-complete"),
+    path("wellness/weekly-report/", views.WeeklyWellnessReportView.as_view(), name="wellness-weekly-report"),
 ]

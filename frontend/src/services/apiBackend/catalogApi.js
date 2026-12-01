@@ -82,7 +82,7 @@ export async function listProducts({
     page,
     page_size: pageSize,
   })
-  const { data } = await apiClient.get('/products/', { params, skipAuth: true })
+  const { data } = await apiClient.get('/products/', { params })
   return normalizePage(data, normalizeProduct)
 }
 
@@ -93,7 +93,7 @@ export async function listProducts({
  * Returns: Promise<Product>   Errors: 404 when missing or inactive.
  */
 export async function getProduct(slug) {
-  const { data } = await apiClient.get(`/products/${encodeURIComponent(slug)}/`, { skipAuth: true })
+  const { data } = await apiClient.get(`/products/${encodeURIComponent(slug)}/`)
   return normalizeProduct(data)
 }
 

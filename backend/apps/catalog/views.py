@@ -23,6 +23,7 @@ from .serializers import (
     ProductDetailSerializer,
     ProductImageUploadSerializer,
     ProductListSerializer,
+    PublicProductSerializer,
 )
 
 TAG = ["Catalogue"]
@@ -34,7 +35,9 @@ class PublicView(APIView):
     permission_classes = [AllowAny]
 
 
-class ProductListView(PublicView):
+class ProductListView(APIView):
+    permission_classes = [AllowAny]
+
     @extend_schema(
         tags=TAG,
         parameters=[
@@ -53,12 +56,16 @@ class ProductListView(PublicView):
             OpenApiParameter("page_size", int),
         ],
         responses=ProductListSerializer(many=True),
-        summary="List and search products",
+        summary="List and search products — full pricing/stock for authenticated customers, basic fields for public",
     )
     async def get(self, request):
+        if request.user.is_authenticated:
+            serializer_class = ProductListSerializer
+        else:
+            serializer_class = PublicProductSerializer
         queryset = ProductFilter(request.query_params, queryset=services.list_queryset()).qs
         queryset = apply_ordering(queryset, request.query_params.get("ordering"))
-        return await paginate(request, queryset, ProductListSerializer, context={"request": request})
+        return await paginate(request, queryset, serializer_class, context={"request": request})
 
 
 class ProductFacetsView(PublicView):
@@ -67,8 +74,10 @@ class ProductFacetsView(PublicView):
         return Response(await services.facets())
 
 
-class ProductDetailView(PublicView):
-    @extend_schema(tags=TAG, responses=ProductDetailSerializer, summary="Product detail")
+class ProductDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=TAG, responses=ProductDetailSerializer, summary="Product detail (authenticated customers only)")
     async def get(self, request, slug: str):
         product = await services.get_product_by_slug(slug)
         return Response(ProductDetailSerializer(product, context={"request": request}).data)

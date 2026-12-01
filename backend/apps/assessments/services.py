@@ -82,7 +82,7 @@ async def get_assessment(user, assessment_id: int) -> Assessment:
 
 
 async def get_latest_assessment(user) -> Assessment | None:
-    return await assessments_for(user).afirst()
+    return await assessments_for(user).order_by("-created_at", "-id").afirst()
 
 
 def erase_user_assessments(user) -> None:

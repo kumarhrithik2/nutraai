@@ -1,11 +1,10 @@
 ﻿import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, Leaf, Mail, Package, Target } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useLocation } from 'react-router-dom'
 import Membership from '../components/home/Membership.jsx'
 import PublicPageFrame from '../components/layout/PublicPageFrame.jsx'
-import { addToCart, getErrorMessage, getProduct } from '../services/apiBackend/index.js'
+import { addToCart, getErrorMessage, getProduct, listProducts } from '../services/apiBackend/index.js'
 import { useAuth } from '../context/AuthContext.jsx'
-import { products } from '../data/products.js'
 
 export function AboutPage() {
   return (
@@ -36,17 +35,113 @@ export function AboutPage() {
 }
 
 export function ProductsPage() {
-  const [category, setCategory] = useState('All products')
-  const categories = ['All products', 'Vitamins', 'Minerals', 'Daily essentials']
-  const filteredProducts = category === 'All products' ? products : products.filter((product) => product.category === category)
+  const { isAuthenticated, user, isLoading: isAuthLoading } = useAuth()
+  const navigate = useNavigate()
+  const [products, setProducts] = useState([])
+  const [loading, setLoading] = useState(!isAuthLoading)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (isAuthLoading) return
+    let active = true
+    listProducts({ pageSize: 4, ordering: 'featured' })
+      .then((response) => {
+        if (active) {
+          setProducts(response.results)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(getErrorMessage(err, 'Unable to load the product showcase.'))
+          setProducts([])
+          setLoading(false)
+        }
+      })
+    return () => { active = false }
+  }, [isAuthLoading])
+
+  const handleProductClick = (slug) => {
+    if (isAuthenticated && user?.role !== 'admin') {
+      navigate(`/dashboard/product/${slug}`)
+    } else {
+      navigate(`/register?next=/dashboard/product/${encodeURIComponent(slug)}`)
+    }
+  }
+
+  const priceFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
+
+  const renderSkeleton = () => (
+    <article className="product-card-skeleton" role="button" tabIndex={0}>
+      <div className="skeleton-media" />
+      <div className="skeleton-body">
+        <div className="skeleton-title" />
+        <div className="skeleton-desc" />
+        <div className="skeleton-meta">
+          <div className="skeleton-price" />
+          <div className="skeleton-stock" />
+        </div>
+      </div>
+    </article>
+  )
+
+  const renderProductCard = (product) => (
+    <article className="product-card" key={product.id} onClick={() => handleProductClick(product.slug)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && handleProductClick(product.slug)}>
+      <div className="product-card-media">
+        {product.image ? (
+          <img src={product.image} alt={product.imageAlt || product.name} className="product-card-image" onError={(e) => { e.currentTarget.style.display = 'none' } } />
+        ) : (
+          <span className="product-card-image-placeholder"><Package size={24} /></span>
+        )}
+      </div>
+      <div className="product-card-body">
+        <h2>{product.name}</h2>
+        <p>{product.description}</p>
+        <div className="product-card-meta">
+          <span className="product-card-price">{product.price !== null ? priceFormatter.format(product.price) : 'Price unavailable'}</span>
+          <span className={`product-card-stock ${product.inStock ? 'in-stock' : 'out-of-stock'}`}>{product.inStock ? 'In stock' : 'Out of stock'}</span>
+        </div>
+      </div>
+    </article>
+  )
+
+  if (isAuthLoading) {
+    return (
+      <PublicPageFrame>
+        <section className="catalog-page">
+          <div className="catalog-heading"><span className="eyebrow">Product catalogue</span><h1>Explore product <em>information.</em></h1></div>
+          <div className="catalog-unavailable"><h2>Loading session</h2><p>Restoring your session before loading the catalogue.</p></div>
+        </section>
+      </PublicPageFrame>
+    )
+  }
+
+  if (error) {
+    return (
+      <PublicPageFrame>
+        <section className="catalog-page">
+          <div className="catalog-heading"><span className="eyebrow">Product catalogue</span><h1>Explore product <em>information.</em></h1></div>
+          <div className="catalog-unavailable"><h2>Unable to load showcase</h2><p>{error}</p><button className="button button--primary" type="button" onClick={() => { setLoading(true); setError(''); window.location.reload() }}>Retry</button></div>
+        </section>
+      </PublicPageFrame>
+    )
+  }
+
+  const showcaseProducts = products.slice(0, 4)
+
   return (
     <PublicPageFrame>
       <section className="catalog-page">
-        <div className="catalog-heading"><span className="eyebrow">Product catalogue</span><h1>Explore product <em>information.</em></h1><p>Verified products and details will appear here when the catalogue service is available.</p></div>
-        <div className="catalog-filters" role="group" aria-label="Filter products by category">
-          {categories.map((item) => <button className={category === item ? 'is-selected' : ''} key={item} type="button" onClick={() => setCategory(item)}>{item}</button>)}
+        <div className="catalog-heading">
+          <span className="eyebrow">Product showcase</span>
+          <h1>Explore our <em>featured products.</em></h1>
+          <p>{showcaseProducts.length} verified {showcaseProducts.length === 1 ? 'product' : 'products'} available.</p>
         </div>
-        {filteredProducts.length ? <div className="catalog-grid">{filteredProducts.map((product) => <article className="product-card" key={product.id}><h2>{product.name}</h2><p>{product.description}</p></article>)}</div> : <div className="catalog-unavailable"><h2>Catalogue unavailable</h2><p>No product information is currently loaded. Product details, ingredients, benefits, and pricing will be shown only when verified catalogue data is available.</p></div>}
+        {loading
+          ? <div className="catalog-grid" style={{ minHeight: 500 }}>{Array.from({ length: 4 }, renderSkeleton)}</div>
+          : showcaseProducts.length
+            ? <div className="catalog-grid">{showcaseProducts.map(renderProductCard)}</div>
+            : <div className="catalog-unavailable"><h2>No products available</h2><p>The showcase is currently empty. Products will appear here once the administrator adds them.</p></div>}
       </section>
     </PublicPageFrame>
   )
@@ -104,7 +199,8 @@ export function ContactPage() {
 
 export function ProductDetailsPage() {
   const { slug } = useParams()
-  const { isPreviewMode, isAuthenticated, refreshCartCount } = useAuth()
+  const navigate = useNavigate()
+  const { isPreviewMode, isAuthenticated, isLoading: isAuthLoading, refreshCartCount } = useAuth()
   const [product, setProduct] = useState(null)
   const [loadedSlug, setLoadedSlug] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -113,8 +209,15 @@ export function ProductDetailsPage() {
   const [failedImageUrls, setFailedImageUrls] = useState([])
   const [adding, setAdding] = useState(false)
   const [cartStatus, setCartStatus] = useState('')
+  const location = useLocation()
+  const isDashboard = location.pathname.startsWith('/dashboard')
 
   useEffect(() => {
+    if (isAuthLoading) return
+    if (!isAuthenticated) {
+      navigate(`/register?next=/dashboard/product/${encodeURIComponent(slug || '')}`, { replace: true })
+      return
+    }
     let active = true
     getProduct(slug)
       .then((result) => {
@@ -135,7 +238,7 @@ export function ProductDetailsPage() {
         if (active) setLoading(false)
       })
     return () => { active = false }
-  }, [slug, retryCount])
+  }, [slug, retryCount, isAuthenticated, isAuthLoading, navigate])
 
   const isLoading = loading || loadedSlug !== slug
   const priceFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
@@ -159,36 +262,34 @@ export function ProductDetailsPage() {
     }
   }
 
-  return (
-    <PublicPageFrame>
-      <section className="product-detail-page">
-        <Link className="product-detail-back" to="/products"><ArrowLeft size={15} /> Product information</Link>
-        {isLoading
-          ? <div className="product-detail-state" role="status" aria-busy="true"><Package size={20} /><h1>Loading product details</h1><p>Fetching verified information from the catalogue.</p></div>
-          : error
-            ? <div className="product-detail-state" role="alert"><Package size={20} /><h1>Product details unavailable</h1><p>{error}</p><button className="button button--primary" type="button" onClick={() => { setLoading(true); setError(''); setLoadedSlug(null); setRetryCount((value) => value + 1) }}>Retry</button></div>
-            : product && <>
-              <div className="product-detail-main">
-                <div className={`product-detail-image${availableImages.length > 1 ? ' has-gallery' : ''}`}>
-                  {availableImages.length
-                    ? availableImages.map((image, index) => <img key={`${image.url}-${index}`} src={image.url} alt={image.alt || product.name} onError={() => setFailedImageUrls((current) => [...current, image.url])} />)
-                    : <span role="img" aria-label="Product image unavailable"><Package size={42} aria-hidden="true" /></span>}
-                </div>
-                <div className="product-detail-copy">
-                  <span className="eyebrow">{product.category || 'Product information'}</span>
-                  <h1>{product.name}</h1>
-                  {product.longDescription && <p className="product-detail-description">{product.longDescription}</p>}
-                  {product.longDescription && product.description !== product.longDescription && <p>{product.description}</p>}
-                  <div className="product-detail-price"><strong>{product.price === null ? 'Price unavailable' : priceFormatter.format(product.price)}</strong>{product.mrp !== null && product.price !== null && product.mrp > product.price && <del>{priceFormatter.format(product.mrp)}</del>}{product.discountPercent > 0 && <span>{product.discountPercent}% off</span>}</div>
-                  <p className={product.inStock ? 'product-detail-stock is-in-stock' : 'product-detail-stock is-out-of-stock'}>{product.inStock ? (product.lowStock ? 'Low stock' : 'In stock') : 'Out of stock'}</p>
-                  <dl className="product-detail-specs">
-                    {product.form && <div><dt>Form</dt><dd>{product.form}</dd></div>}
-                    {product.servingSize && <div><dt>Serving size</dt><dd>{product.servingSize}</dd></div>}
-                    {product.servingsPerPack && <div><dt>Servings per pack</dt><dd>{product.servingsPerPack}</dd></div>}
-                  </dl>
-                  <div className="product-detail-actions"><button className="button button--primary" type="button" disabled={!product.inStock || adding} onClick={handleAddToCart}>{adding ? 'Addingâ€¦' : 'Add to cart'}</button><Link className="button button--outline" to="/dashboard/marketplace">View marketplace <ArrowRight size={14} /></Link></div>
-                  {cartStatus && <p className="form-status" role="status">{cartStatus}</p>}
-                </div>
+  const productContent = (
+    <section className="product-detail-page">
+      <Link className="product-detail-back" to="/dashboard/marketplace"><ArrowLeft size={15} /> Back to marketplace</Link>
+      {isLoading
+        ? <div className="product-detail-state" role="status" aria-busy="true"><Package size={20} /><h1>Loading product details</h1><p>Fetching verified information from the catalogue.</p></div>
+        : error
+          ? <div className="product-detail-state" role="alert"><Package size={20} /><h1>Product details unavailable</h1><p>{error}</p><button className="button button--primary" type="button" onClick={() => { setLoading(true); setError(''); setLoadedSlug(null); setRetryCount((value) => value + 1) }}>Retry</button></div>
+          : product && <div className="product-detail-wrapper">
+            <div className="product-detail-main">
+              <div className={`product-detail-image${availableImages.length > 1 ? ' has-gallery' : ''}`}>
+                {availableImages.length
+                  ? availableImages.map((image, index) => <img key={`${image.url}-${index}`} src={image.url} alt={image.alt || product.name} onError={() => setFailedImageUrls((current) => [...current, image.url])} />)
+                  : <span role="img" aria-label="Product image unavailable"><Package size={42} aria-hidden="true" /></span>}
+              </div>
+              <div className="product-detail-copy">
+                <span className="eyebrow">{product.category || 'Product information'}</span>
+                <h1>{product.name}</h1>
+                {product.longDescription && <p className="product-detail-description">{product.longDescription}</p>}
+                {product.longDescription && product.description !== product.longDescription && <p>{product.description}</p>}
+                <div className="product-detail-price"><strong>{product.price === null ? 'Price unavailable' : priceFormatter.format(product.price)}</strong>{product.mrp !== null && product.price !== null && product.mrp > product.price && <del>{priceFormatter.format(product.mrp)}</del>}{product.discountPercent > 0 && <span>{product.discountPercent}% off</span>}</div>
+                <p className={product.inStock ? 'product-detail-stock is-in-stock' : 'product-detail-stock is-out-of-stock'}>{product.inStock ? (product.lowStock ? 'Low stock' : 'In stock') : 'Out of stock'}</p>
+                <dl className="product-detail-specs">
+                  {product.form && <div><dt>Form</dt><dd>{product.form}</dd></div>}
+                  {product.servingSize && <div><dt>Serving size</dt><dd>{product.servingSize}</dd></div>}
+                  {product.servingsPerPack && <div><dt>Servings per pack</dt><dd>{product.servingsPerPack}</dd></div>}
+                </dl>
+                <div className="product-detail-actions"><button className="button button--primary" type="button" disabled={!product.inStock || adding} onClick={handleAddToCart}>{adding ? 'Addingâ€¦' : 'Add to cart'}</button><Link className="button button--outline" to="/dashboard/marketplace">View marketplace <ArrowRight size={14} /></Link></div>
+                {cartStatus && <p className="form-status" role="status">{cartStatus}</p>}
               </div>
               <div className="product-detail-sections">
                 {Array.isArray(product.benefits) && product.benefits.length > 0 && <section><h2>Benefits</h2><ul>{product.benefits.map((benefit, index) => <li key={`${benefit}-${index}`}>{benefit}</li>)}</ul></section>}
@@ -199,8 +300,11 @@ export function ProductDetailsPage() {
                 {product.warnings && <section><h2>Warnings</h2><p>{product.warnings}</p></section>}
                 {product.requiresDoctorApproval && <p className="product-detail-warning">Consult a doctor before using this product.</p>}
               </div>
-            </>}
-      </section>
-    </PublicPageFrame>
+            </div>
+          </div>
+      }
+    </section>
   )
+
+  return isDashboard ? productContent : <PublicPageFrame>{productContent}</PublicPageFrame>
 }

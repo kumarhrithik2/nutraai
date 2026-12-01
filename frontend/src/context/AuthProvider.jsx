@@ -17,7 +17,9 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null)
   const [cart, setCart] = useState(null)
   const [cartCount, setCartCount] = useState(0)
-  const [isLoading, setIsLoading] = useState(!isPreviewMode)
+  // Only the Admin Portal restores a session on load, so only admin routes start in a
+  // loading state. Customer routes are immediately ready and always require a fresh login.
+  const [isLoading, setIsLoading] = useState(() => !isPreviewMode && window.location.pathname.startsWith('/admin'))
   const [sessionError, setSessionError] = useState('')
   const restorePromiseRef = useRef(null)
 
@@ -57,6 +59,14 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (isPreviewMode) return undefined
+
+    // Customer area must NEVER auto-restore a session on refresh — a fresh customer
+    // login is always required. Only the standalone Admin Portal (/admin*) restores
+    // its session from the refresh cookie. This keeps customer and admin sessions
+    // isolated and prevents an admin session from opening the customer dashboard.
+    if (!window.location.pathname.startsWith('/admin')) {
+      return undefined
+    }
 
     let active = true
     if (!restorePromiseRef.current) {

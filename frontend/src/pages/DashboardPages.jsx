@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, FileHeart, ShoppingBag, Sparkles } from 'lucide-react'
+import { ArrowRight, FileHeart, Package, ShoppingBag, Sparkles, UserRound } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import IntegrationState from '../components/common/IntegrationState.jsx'
 import useAssistantChat from '../components/assistant/useAssistantChat.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { getDashboardSummary, getLatestRecommendation, getWellnessPlan, getWellnessReport, getErrorMessage } from '../services/apiBackend/index.js'
+import BmiBodyCard from '../components/overview/BmiBodyCard.jsx'
 
 const OverviewDnaVisualization = lazy(() => import('../components/overview/OverviewDnaVisualization.jsx'))
 const AIChatPanel = lazy(() => import('../components/assistant/AIChatPanel.jsx'))
@@ -61,6 +62,50 @@ function OverviewHeroVisual() {
   )
 }
 
+function orderStatusClass(status) {
+  const value = String(status || '').toLowerCase()
+  if (['delivered', 'completed', 'fulfilled'].includes(value)) return 'is-success'
+  if (['cancelled', 'canceled', 'failed', 'returned'].includes(value)) return 'is-danger'
+  if (['shipped', 'out_for_delivery', 'out-for-delivery', 'in_transit', 'transit'].includes(value)) return 'is-info'
+  return 'is-pending'
+}
+
+function OrderActivityItem({ order }) {
+  const item = order.items?.[0]
+  const status = order.statusLabel || order.status || '—'
+  const href = '/dashboard/orders/' + encodeURIComponent(order.number)
+  return (
+    <li className="order-card">
+      <Link className="order-card__thumb" to={href} aria-label={'View order ' + order.number}>
+        {item?.image
+          ? <img src={item.image} alt={item.imageAlt || item.name || 'Product image'} loading="lazy" />
+          : <span><Package size={20} /></span>}
+      </Link>
+      <div className="order-card__body">
+        <div className="order-card__title-row">
+          <Link className="order-card__name" to={href}>{item?.name || ('Order ' + order.number)}</Link>
+          <span className={'order-badge ' + orderStatusClass(order.status)}>{status}</span>
+        </div>
+        <div className="order-card__meta">
+          <span className="order-card__id">#{order.number}</span>
+          <span className="order-card__dot" aria-hidden="true" />
+          <span className="order-card__date">{formatDay(order.createdAt)}</span>
+          {order.itemCount ? (
+            <>
+              <span className="order-card__dot" aria-hidden="true" />
+              <span>{order.itemCount} item{order.itemCount > 1 ? 's' : ''}</span>
+            </>
+          ) : null}
+        </div>
+      </div>
+      <div className="order-card__side">
+        <strong className="order-card__amount">{order.total}</strong>
+        <Link className="order-card__action" to={href}>View order <ArrowRight size={14} /></Link>
+      </div>
+    </li>
+  )
+}
+
 export function DashboardOverview() {
   const { isPreviewMode, user } = useAuth()
   const [loading, setLoading] = useState(!isPreviewMode)
@@ -90,6 +135,17 @@ export function DashboardOverview() {
 
   const latest = summary?.latestAssessment
   const profile = summary?.profile
+  const account = summary?.user
+  const recentOrders = summary?.recentOrders || []
+  const latestOrder = recentOrders[0]
+  const orderSummaryText = recentOrders.length
+    ? recentOrders.length + ' recent order' + (recentOrders.length > 1 ? 's' : '')
+      + (latestOrder ? ' · Latest ' + String(latestOrder.statusLabel || latestOrder.status || '').toLowerCase() : '')
+    : 'No orders placed yet.'
+  const accountSummaryText = account?.joinedAt
+    ? 'Member since ' + formatDay(account.joinedAt)
+    : (account?.email || 'Manage your profile and preferences.')
+  const bmi = latest?.bmi ?? null
   return (
     <div className="overview-experience">
       <section className="overview-hero">
@@ -104,20 +160,73 @@ export function DashboardOverview() {
         <div className="overview-hero__foot"><span>PERSONAL, NOT PRESCRIPTIVE</span><span>ACCOUNT DATA</span></div>
       </section>
 
-      <section className="overview-section" aria-labelledby="workspace-title">
+      <section className="overview-section glance-section" aria-labelledby="workspace-title">
         <div className="overview-section__heading"><div><span className="eyebrow">Your account</span><h2 id="workspace-title">At a glance</h2></div></div>
-        <div className="integration-module-grid">
-          <Link className="dashboard-panel integration-module" to="/dashboard/profile"><span><FileHeart size={18} /></span><strong>Profile</strong><p>{profile?.name ? ('Profile for ' + profile.name) : 'Complete your profile details.'}</p><ArrowRight size={15} /></Link>
-          <Link className="dashboard-panel integration-module" to="/dashboard/assessment"><span><Activity size={18} /></span><strong>Health assessment</strong><p>{latest ? ('Latest assessment: BMI ' + latest.bmi + ', ' + (latest.ageBand || '')) : 'No assessment submitted yet.'}</p><ArrowRight size={15} /></Link>
-          <Link className="dashboard-panel integration-module" to="/dashboard/recommendations"><span><Sparkles size={18} /></span><strong>Recommendations</strong><p>View suggestions based on your latest assessment.</p><ArrowRight size={15} /></Link>
-          <Link className="dashboard-panel integration-module" to="/dashboard/marketplace"><span><ShoppingBag size={18} /></span><strong>Marketplace</strong><p>Cart items: {summary?.cartItemCount ?? 0}</p><ArrowRight size={15} /></Link>
+        <div className="glance-grid">
+          {bmi != null ? (
+            <Link
+              className="glance-primary glance-primary--bmi"
+              to="/dashboard/assessment"
+              aria-label={'View assessment. Body mass index ' + Number(bmi).toFixed(1)}
+            >
+              <BmiBodyCard
+                bmi={bmi}
+                dateLabel={latest?.createdAt ? 'Latest assessment · ' + formatDay(latest.createdAt) : undefined}
+              />
+            </Link>
+          ) : (
+            <Link className="glance-primary" to="/dashboard/assessment">
+              <div className="glance-primary__body">
+                <span className="glance-primary__label">Body Mass Index</span>
+                <p className="glance-primary__sub">Complete your assessment to see your BMI.</p>
+                <span className="glance-primary__cta">View assessment <ArrowRight size={14} /></span>
+              </div>
+            </Link>
+          )}
+
+          <Link className="glance-card" to="/dashboard/profile">
+            <div className="glance-card__head"><span className="glance-card__icon"><FileHeart size={18} /></span><span className="glance-card__label">Profile</span></div>
+            <div className="glance-card__value"><strong>{profile?.name ? 'Saved' : 'Not set'}</strong></div>
+            <p className="glance-card__sub">{profile?.name || 'Complete your profile details.'}</p>
+          </Link>
+
+          <Link className="glance-card" to="/dashboard/recommendations">
+            <div className="glance-card__head"><span className="glance-card__icon"><Sparkles size={18} /></span><span className="glance-card__label">Recommendations</span></div>
+            <div className="glance-card__value"><strong>{latest ? 'Ready' : 'Pending'}</strong></div>
+            <p className="glance-card__sub">{latest ? 'Based on your latest assessment.' : 'Complete an assessment first.'}</p>
+          </Link>
+
+          <Link className="glance-card" to="/dashboard/marketplace">
+            <div className="glance-card__head"><span className="glance-card__icon"><ShoppingBag size={18} /></span><span className="glance-card__label">Marketplace</span></div>
+            <div className="glance-card__value"><strong>{summary?.cartItemCount ?? 0}</strong><span>in cart</span></div>
+            <p className="glance-card__sub">Browse the marketplace.</p>
+          </Link>
+
+          <Link className="glance-card" to="/dashboard/orders">
+            <div className="glance-card__head"><span className="glance-card__icon"><Package size={18} /></span><span className="glance-card__label">Orders</span></div>
+            <div className="glance-card__value"><strong>{recentOrders.length}</strong><span>recent</span></div>
+            <p className="glance-card__sub">{orderSummaryText}</p>
+          </Link>
+
+          <Link className="glance-card" to="/dashboard/settings">
+            <div className="glance-card__head"><span className="glance-card__icon"><UserRound size={18} /></span><span className="glance-card__label">Account</span></div>
+            <div className="glance-card__value"><strong>{account?.joinedAt ? 'Active' : 'Guest'}</strong></div>
+            <p className="glance-card__sub">{accountSummaryText}</p>
+          </Link>
         </div>
       </section>
-      <section className="dashboard-panel">
-        <h2>Recent orders</h2>
-        {summary?.recentOrders?.length ? (
-          <ul className="settings-list">{summary.recentOrders.map((o) => <li key={o.number}><Link to={'/dashboard/orders/' + encodeURIComponent(o.number)}>Order {o.number}</Link> - {o.statusLabel || o.status}</li>)}</ul>
-        ) : <p>No recent orders.</p>}
+      <section className="overview-section" aria-labelledby="orders-title">
+        <div className="overview-section__heading"><div><span className="eyebrow">Order activity</span><h2 id="orders-title">Recent orders</h2></div><Link className="overview-section__link" to="/dashboard/orders">View all orders <ArrowRight size={15} /></Link></div>
+        {recentOrders.length ? (
+          <ul className="order-activity">{recentOrders.map((o) => <OrderActivityItem key={o.number} order={o} />)}</ul>
+        ) : (
+          <div className="order-empty">
+            <span className="order-empty__icon"><Package size={26} /></span>
+            <h3>No orders yet</h3>
+            <p>When you place an order it will appear here with its status and details.</p>
+            <Link className="button button--primary" to="/dashboard/marketplace">Browse marketplace <ArrowRight size={15} /></Link>
+          </div>
+        )}
       </section>
       <p className="dashboard-disclaimer">Wellness information is educational and not medical advice.</p>
     </div>
@@ -125,6 +234,7 @@ export function DashboardOverview() {
 }
 
 function formatDate(value) { if (!value) return 'Unknown date'; try { return new Date(value).toLocaleString() } catch { return String(value) } }
+function formatDay(value) { if (!value) return 'Unknown date'; try { return new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) } catch { return String(value) } }
 
 export function WellnessReportPage() {
   const { isPreviewMode } = useAuth()
@@ -202,7 +312,7 @@ export function WellnessReportPage() {
             <ul className="settings-list">
               {products.map((p, i) => (
                 <li key={i}>
-                  <strong>{p.slug ? <Link to={'/products/' + encodeURIComponent(p.slug)}>{p.name || p.slug}</Link> : (p.name || 'Product')}</strong>
+                  <strong>{p.slug ? <Link to={'/dashboard/product/' + encodeURIComponent(p.slug)}>{p.name || p.slug}</Link> : (p.name || 'Product')}</strong>
                   {p.reason ? <div>{p.reason}</div> : null}
                   {p.note ? <div className="report-note">{p.note}</div> : null}
                 </li>
@@ -265,10 +375,10 @@ export function RecommendationsPage() {
         recs?.items?.length ? <div className="marketplace-product-grid">{recs.items.map((item) => (
           <article className="marketplace-card" key={item.id}>
             <div className="marketplace-card__content">
-              <h2><Link to={'/products/' + encodeURIComponent(item.product.slug)}>{item.product.name}</Link></h2>
+              <h2><Link to={'/dashboard/product/' + encodeURIComponent(item.product.slug)}>{item.product.name}</Link></h2>
               <p>{item.reason}</p>
               {item.note && <p className="dashboard-disclaimer">{item.note}</p>}
-              <Link className="button button--outline" to={'/products/' + encodeURIComponent(item.product.slug)}>View product <ArrowRight size={14} /></Link>
+              <Link className="button button--outline" to={'/dashboard/product/' + encodeURIComponent(item.product.slug)}>View product <ArrowRight size={14} /></Link>
             </div>
           </article>
         ))}</div> : <IntegrationState title="No recommendations available" description={error || 'Complete an assessment to receive product suggestions from the catalogue.'} />

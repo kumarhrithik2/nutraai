@@ -6,6 +6,25 @@ import { getErrorMessage, getFieldErrors } from '../services/apiBackend/index.js
 import { useAuth } from '../context/AuthContext.jsx'
 import ThemeToggle from '../components/common/ThemeToggle.jsx'
 
+const REMEMBER_KEY = 'nutraai.rememberedEmail'
+
+function readRememberedEmail() {
+  try {
+    return localStorage.getItem(REMEMBER_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function persistRememberedEmail(email, remember) {
+  try {
+    if (remember && email) localStorage.setItem(REMEMBER_KEY, email)
+    else localStorage.removeItem(REMEMBER_KEY)
+  } catch {
+    // Storage unavailable (private mode); ignore — never block login.
+  }
+}
+
 function AuthPage({ mode }) {
   const isRegister = mode === 'register'
   const isForgot = mode === 'forgot'
@@ -13,11 +32,13 @@ function AuthPage({ mode }) {
   const [status, setStatus] = useState('')
   const [errors, setErrors] = useState({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [rememberedEmail] = useState(readRememberedEmail)
   const {
     isAuthenticated,
     isLoading: isAuthLoading,
     isPreviewMode,
     sessionError,
+    user,
     login,
     register,
   } = useAuth()
@@ -48,6 +69,7 @@ function AuthPage({ mode }) {
     const name = String(formData.get('name') || '').trim()
     const confirmPassword = String(formData.get('confirm-password') || '')
     const terms = Boolean(formData.get('terms'))
+    const remember = Boolean(formData.get('remember'))
 
     if (isRegister && !name) nextErrors.name = 'Enter your name.'
     if (!email) nextErrors.email = 'Enter your email address.'
@@ -78,12 +100,23 @@ function AuthPage({ mode }) {
     try {
       // Real backend call through AuthContext: POST /auth/login/ or /auth/register/.
       // Field-level 400 details are mapped back onto the form by getFieldErrors().
+      let authenticatedUser
       if (isRegister) {
-        await register({ name, email, password, confirmPassword, terms })
+        authenticatedUser = await register({ name, email, password, confirmPassword, terms })
       } else {
-        await login({ email, password })
+        authenticatedUser = await login({ email, password })
+        // Remember only the identifier (never the password); the browser's password
+        // manager handles credential autofill.
+        persistRememberedEmail(email, remember)
       }
-      navigate('/dashboard/overview', { replace: true })
+      const searchParams = new URLSearchParams(location.search)
+      const next = searchParams.get('next')
+      const isSafeNext = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')
+      // Administrators are always sent to the standalone Admin Portal; customers to their dashboard.
+      const destination = authenticatedUser?.role === 'admin'
+        ? '/admin'
+        : (isSafeNext ? next : '/dashboard/overview')
+      navigate(destination, { replace: true })
     } catch (error) {
       const fieldErrors = getFieldErrors(error)
       setErrors(fieldErrors)
@@ -95,8 +128,10 @@ function AuthPage({ mode }) {
 
   // A signed-in visitor (fresh login, or a session restored from the refresh cookie) has no
   // reason to see the auth forms. Preview mode is deliberately exempt so the sample-data
-  // dashboard stays reachable without an account.
-  if (isAuthenticated && !isPreviewMode) return <Navigate to="/dashboard/overview" replace />
+  // dashboard stays reachable without an account. Admins go to the Admin Portal.
+  if (isAuthenticated && !isPreviewMode) {
+    return <Navigate to={user?.role === 'admin' ? '/admin' : '/dashboard/overview'} replace />
+  }
 
   return (
     <main className="auth-page">
@@ -123,7 +158,7 @@ function AuthPage({ mode }) {
           <div className="auth-form-field">
             <label className={`auth-field${errors.email ? ' auth-field--invalid' : ''}`}>
               <Mail size={15} aria-hidden="true" />
-              <input type="email" name="email" autoComplete="email" placeholder="Email address" required aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'auth-email-error' : undefined} onChange={() => clearError('email')} />
+              <input type="email" name="email" autoComplete={isRegister ? 'email' : 'username'} defaultValue={isRegister ? undefined : rememberedEmail} placeholder="Email address" required aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'auth-email-error' : undefined} onChange={() => clearError('email')} />
             </label>
             {errors.email && <span className="auth-field-error" id="auth-email-error" role="alert">{errors.email}</span>}
           </div>
@@ -151,7 +186,7 @@ function AuthPage({ mode }) {
               {errors.terms && <span className="auth-field-error" id="auth-terms-error" role="alert">{errors.terms}</span>}
             </div>
           </>}
-          {!isRegister && !isForgot && <div className="auth-options"><label><input type="checkbox" name="remember" /> Remember me</label><Link to="/forgot-password">Forgot password?</Link></div>}
+          {!isRegister && !isForgot && <div className="auth-options"><label><input type="checkbox" name="remember" defaultChecked={Boolean(rememberedEmail)} /> Remember me</label><Link to="/forgot-password">Forgot password?</Link></div>}
           <button className="button button--primary auth-submit" type="submit" disabled={isSubmitting || isAuthLoading}>
             {isAuthLoading ? 'Restoring session…' : isSubmitting ? (isRegister ? 'Creating account…' : 'Signing in…') : isRegister ? 'Create account' : isForgot ? 'Request reset' : 'Log in'}
           </button>

@@ -26,7 +26,7 @@ export default function AdminHeroSection() {
   const timeOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
 
   return (
-    <section ref={containerRef} className={`admin-hero relative overflow-hidden rounded-3xl border p-8 md:p-12 shadow-xl transition-colors duration-300 sticky top-0 z-20 w-full admin-enter ${dark ? 'bg-[#141414] border-[#383027]' : 'bg-white border-[#e5eae3]'}`}>
+    <section ref={containerRef} className={`admin-hero relative overflow-hidden rounded-3xl border p-8 md:p-12 shadow-xl transition-colors duration-300 w-full admin-enter ${dark ? 'bg-[#141414] border-[#383027]' : 'bg-white border-[#e5eae3]'}`}>
       {/* Decorative geometric elements */}
       <div className="absolute top-0 right-0 -mx-6 -my-6 w-32 h-32 rounded-full opacity-10 blur-3xl transition-colors duration-300">
         <div className="w-full h-full rounded-full" />

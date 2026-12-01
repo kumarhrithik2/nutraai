@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Bell, Camera, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CreditCard, MapPin, Minus, Package, Plus, Search, Trash2, Truck, CheckCircle2, PackageCheck, ClipboardCheck, BadgeCheck } from 'lucide-react'
+import { ArrowRight, Bell, Camera, Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, CreditCard, MapPin, Minus, Package, Plus, Search, Trash2, Truck, CheckCircle2, PackageCheck, ClipboardCheck, BadgeCheck, ShieldAlert } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import IntegrationState from '../components/common/IntegrationState.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -29,6 +29,7 @@ import {
   removeAvatar,
   removeCartItem,
   saveConsent,
+  toggleActivityCompletion,
   updateCartItem,
   updatePreferences,
   updateProfile,
@@ -189,35 +190,380 @@ export function HealthProfilePage() {
 }
 
 export function WellnessPlanPage() {
-  const { isPreviewMode } = useAuth()
+  const { isPreviewMode, refreshCartCount } = useAuth()
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(!isPreviewMode)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
+  const [activityBusy, setActivityBusy] = useState(new Set())
+  const [addingId, setAddingId] = useState(null)
+  const [productError, setProductError] = useState('')
 
   useEffect(() => {
     if (isPreviewMode) return
     let active = true
     getWellnessPlan()
       .then((data) => { if (active) setPlan(data) })
-      .catch((e) => { if (active) setError(getErrorMessage(e, 'No wellness plan available yet.')) })
+      .catch((e) => { if (active) { const err = getErrorMessage(e, 'Unable to load your wellness plan.'); if (err.includes('No assessment found')) { setError('assessment_required') } else { setError(err) } } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [isPreviewMode])
 
+  const latestAssessment = plan?.assessment
+  const goals = plan?.recommendations?.goals || []
+  const nutrientInsights = plan?.nutrient_insights || {}
+  const dailyActivities = plan?.activities || []
+  const productRecs = plan?.recommendations?.products || []
+  const activityCompletions = useMemo(() => plan?.activity_completions || [], [plan?.activity_completions])
+
+  const completionByActivity = useMemo(() => {
+    const map = {}
+    for (const c of activityCompletions) {
+      map[c.activity] = c.completed
+    }
+    return map
+  }, [activityCompletions])
+
+  const completedCount = activityCompletions.filter((c) => c.completed).length
+  const totalCount = activityCompletions.length
+  const streak = useMemo(() => {
+    let s = 0
+    const today = new Date()
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(today)
+      d.setDate(today.getDate() - i)
+      const dateStr = d.toISOString().slice(0, 10)
+      const dayCompleted = activityCompletions.some((c) => c.date === dateStr && c.completed)
+      if (dayCompleted) s++
+      else break
+    }
+    return s
+  }, [activityCompletions])
+
+  const conditions = nutrientInsights?.conditions || []
+  const safetyNotes = nutrientInsights?.safety_notes || []
+
+  const handleToggleActivity = async (activity) => {
+    if (activityBusy.has(activity.id)) return
+    setActivityBusy((prev) => new Set([...prev, activity.id]))
+    setError('')
+    try {
+      const alreadyCompleted = Boolean(completionByActivity[activity.id])
+      await toggleActivityCompletion(activity.id, !alreadyCompleted)
+      // Refetch the plan so completion state and progress reflect the persisted record.
+      const fresh = await getWellnessPlan()
+      setPlan(fresh)
+    } catch (e) {
+      setError(getErrorMessage(e, 'Could not update activity completion.'))
+    } finally {
+      setActivityBusy((prev) => {
+        const next = new Set(prev)
+        next.delete(activity.id)
+        return next
+      })
+    }
+  }
+
+  const handleAddToCart = async (product) => {
+    if (!product.id || addingId !== null) return
+    setAddingId(product.id)
+    setProductError('')
+    try {
+      await addToCart(product.id, 1)
+      if (typeof refreshCartCount === 'function') await refreshCartCount()
+      navigate('/dashboard/cart')
+    } catch (e) {
+      setProductError(getErrorMessage(e, 'Could not add this product to your cart.'))
+    } finally {
+      setAddingId(null)
+    }
+  }
+
+  if (isPreviewMode) {
+    return (
+      <>
+        <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="Personalized wellness requires sign-in and assessment." />
+        <IntegrationState title="Preview mode" description="Sign in to view your personal wellness plan." />
+      </>
+    )
+  }
+  if (loading) {
+    return (
+      <>
+        <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="A plan based on your latest assessment." />
+        <IntegrationState state="loading" title="Loading plan" description="Fetching your wellness plan." />
+      </>
+    )
+  }
+  if (error === 'assessment_required') {
+    return (
+      <>
+        <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="Complete your health assessment to generate a personalized plan." />
+        <section className="dashboard-panel">
+          <h2>Complete your health assessment</h2>
+          <p>Your wellness plan is generated from your health assessment. Complete it first to receive personalized insights.</p>
+          <div className="wellness-plan-actions" style={{ marginTop: 16 }}>
+            <Link className="button button--primary" to="/dashboard/assessment">Complete Health Assessment <ArrowRight size={14} /></Link>
+          </div>
+        </section>
+      </>
+    )
+  }
+  if (error) {
+    return (
+      <>
+        <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="A plan based on your latest assessment." />
+        <section className="dashboard-panel" role="alert">
+          <h2>Unable to load plan</h2>
+          <p>{error}</p>
+          <div className="wellness-plan-actions" style={{ marginTop: 16 }}>
+            <Link className="button button--outline" to="/dashboard/assessment">Health Assessment <ArrowRight size={14} /></Link>
+          </div>
+        </section>
+      </>
+    )
+  }
+
+  const planDate = latestAssessment ? new Date(latestAssessment.createdAt).toLocaleDateString('en-IN') : '—'
+
   return (
     <>
-      <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="A plan based on your latest assessment goals." />
-      {isPreviewMode ? <IntegrationState title="Preview mode" description="Sign in to view your personal wellness plan." /> : loading ? <IntegrationState state="loading" title="Loading plan" description="Fetching your wellness plan." /> : error ? <IntegrationState title="No wellness plan available" description={error} /> : (
-        <section className="dashboard-panel">
-          <h2>Plan steps</h2>
-          {plan?.steps?.length ? <ul className="settings-list">{plan.steps.map((step, i) => <li key={i}>{step}</li>)}</ul> : <p>No steps available yet.</p>}
-          {plan?.note && <p className="dashboard-disclaimer">{plan.note}</p>}
-        </section>
-      )}
-      <div className="wellness-plan-actions">
-        <Link className="button button--outline" to="/dashboard/assessment">Health assessment <ArrowRight size={14} /></Link>
-              </div>
+      <PageTitle eyebrow="Your wellness journey" title="My wellness plan" description="Personalized insights based on your latest health assessment." />
+
+      {/* PAGE HEADER */}
+      <section className="wellness-header">
+        <div className="wellness-header__inner">
+          <h1 className="wellness-header__title">My Wellness Plan</h1>
+          <p className="wellness-header__subtitle">
+            A personalized plan based on your latest health assessment. Track daily activities, monitor key nutrients, and discover products matched to your wellness goals.
+          </p>
+          {planDate && (
+            <p className="wellness-header__meta"><span>Plan last updated:</span> {planDate}</p>
+          )}
+        </div>
+      </section>
+
+      {/* B. WELLNESS OVERVIEW - Goal cards */}
+      <section className="wellness-section">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">Wellness overview</span>
+            <h2>Your wellness goals</h2>
+          </div>
+        </div>
+        <div className="goal-grid">
+          {goals.length ? (
+            goals.map((g) => (
+              <article className="goal-card" key={g}>
+                <div className="goal-card__icon">
+                  <CheckCircle2 size={22} />
+                </div>
+                <div className="goal-card__body">
+                  <h3 className="goal-card__title">{g}</h3>
+                  <p className="goal-card__desc">Personalized goal from your health assessment.</p>
+                </div>
+              </article>
+            ))
+          ) : (
+            <p className="empty">No wellness goals set yet. Complete your health assessment to generate personalized goals.</p>
+          )}
+        </div>
+      </section>
+
+      {/* C. NUTRIENT INSIGHTS */}
+      <section className="wellness-section">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">Nutrient insights</span>
+            <h2>Nutrients for your profile</h2>
+          </div>
+        </div>
+        <p className="section-intro">Based on the Disease-to-Nutrient Master Map and your assessment.</p>
+        <div className="nutrient-grid">
+          {conditions.length ? (
+            conditions.map((cond) => (
+              <article className="nutrient-card" key={cond.condition}>
+                <div className="nutrient-card__head">
+                  <h3 className="nutrient-card__name">{cond.condition}</h3>
+                  <span className="nutrient-card__badge">{cond.category}</span>
+                </div>
+                <p className="nutrient-card__positioning">{cond.wellness_positioning}</p>
+                {cond.nutrients.length && (
+                  <div className="nutrient-card__group">
+                    <strong className="nutrient-card__group-label">Associated nutrients</strong>
+                    <ul className="nutrient-card__list">
+                      {cond.nutrients.map((n) => <li key={n.name}>{n.name}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {cond.safety_caution && (
+                  <div className="nutrient-card__safety">
+                    <ShieldAlert size={16} />
+                    <span><strong>Safety:</strong> {cond.safety_caution}</span>
+                  </div>
+                )}
+              </article>
+            ))
+          ) : (
+            <p className="empty">No condition-to-nutrient mappings found for your profile.</p>
+          )}
+        </div>
+        {safetyNotes.length && (
+          <div className="safety-notes">
+            <h3>Important safety considerations</h3>
+            <ul>{safetyNotes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+          </div>
+        )}
+      </section>
+
+      {/* D. DAILY ACTIVITIES */}
+      <section className="wellness-section">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">Daily wellness plan</span>
+            <h2>Today's activities</h2>
+          </div>
+        </div>
+        <p className="section-intro">Mark activities complete as you do them. Progress saves automatically.</p>
+        <div className="activity-grid">
+          {dailyActivities.length ? (
+            dailyActivities.map((activity) => {
+              const isCompleted = completionByActivity[activity.id] || false
+              return (
+                <article className={`activity-card ${isCompleted ? 'completed' : ''}`} key={activity.id || activity.title}>
+                  <div className="activity-card__check">
+                    <button
+                      type="button"
+                      className="activity-checkbox"
+                      aria-pressed={isCompleted}
+                      onClick={() => handleToggleActivity(activity)}
+                      disabled={activityBusy.has(activity.id)}
+                    >
+                      {isCompleted ? <Check size={20} /> : <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/></svg>}
+                    </button>
+                  </div>
+                  <div className="activity-card__body">
+                    <h4 className="activity-card__title">{activity.title}</h4>
+                    <p className="activity-card__desc">{activity.description}</p>
+                    {activity.goal_association && <span className="activity-card__goal">{activity.goal_association}</span>}
+                  </div>
+                  {isCompleted && <span className="activity-card__status">Completed</span>}
+                </article>
+              )
+            })
+          ) : (
+            <p className="empty">No daily activities generated yet. Complete your assessment to receive personalized activities.</p>
+          )}
+        </div>
+      </section>
+
+      {/* E. PRODUCT RECOMMENDATIONS */}
+      <section className="wellness-section">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">Product recommendations</span>
+            <h2>Recommended for you</h2>
+          </div>
+        </div>
+        <p className="section-intro">Products matched to your wellness interests from the NutraAI catalogue.</p>
+        {productError && <p className="marketplace-inline-error" role="alert">{productError}</p>}
+        <div className="product-recommendation-grid">
+          {productRecs.length ? (
+            productRecs.map((p) => (
+              <WellnessProductCard
+                key={p.id}
+                product={p}
+                adding={addingId === p.id}
+                onAdd={() => handleAddToCart(p)}
+              />
+            ))
+          ) : (
+            <p className="empty">No matching products are currently available. Check back soon.</p>
+          )}
+        </div>
+      </section>
+
+      {/* F. WELLNESS PROGRESS */}
+      <section className="wellness-section">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">Wellness progress</span>
+            <h2>Activity analytics</h2>
+          </div>
+        </div>
+        <div className="progress-grid">
+          <article className="progress-card">
+            <h3 className="progress-card__label">Activities completed</h3>
+            <div className="progress-card__value">{completedCount}</div>
+            <p className="progress-card__sub">of {totalCount} planned today</p>
+          </article>
+          <article className="progress-card">
+            <h3 className="progress-card__label">Completion rate</h3>
+            <div className="progress-card__value">{totalCount ? Math.round((completedCount / totalCount) * 100) : 0}%</div>
+            <p className="progress-card__sub">of daily activities</p>
+          </article>
+          <article className="progress-card">
+            <h3 className="progress-card__label">Habit streak</h3>
+            <div className="progress-card__value">{streak} days</div>
+            <p className="progress-card__sub">Consecutive days active</p>
+          </article>
+        </div>
+        {totalCount > 0 && (
+          <div className="progress-section">
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: totalCount ? (completedCount / totalCount) * 100 : 0 }} />
+            </div>
+            <span className="progress-label">{totalCount ? Math.round((completedCount / totalCount) * 100) : 0}% complete today</span>
+          </div>
+        )}
+        <p className="progress-note">Historical analytics appear here as you log activities. Data is based on your actual activity records.</p>
+      </section>
+
+      <div className="wellness-plan-actions" style={{ marginTop: 32 }}>
+        <Link className="button button--outline" to="/dashboard/assessment">Update health assessment <ArrowRight size={16} /></Link>
+        <Link className="button button--primary" to="/dashboard/marketplace">Browse marketplace <ArrowRight size={16} /></Link>
+      </div>
+      <p className="dashboard-disclaimer">Wellness information is educational and not medical advice. Consult a qualified healthcare professional for personal medical concerns.</p>
     </>
+  )
+}
+
+function WellnessProductCard({ product, adding, onAdd }) {
+  const [imageFailed, setImageFailed] = useState(false)
+  const inStock = Boolean(product.in_stock)
+  const price = product.price
+  const mrp = product.mrp
+  const hasDiscount = mrp !== null && mrp !== undefined && price !== null && price !== undefined && mrp > price
+
+  return (
+    <article className="product-card">
+      <Link className="product-card__image" to={'/dashboard/product/' + encodeURIComponent(product.slug)} aria-label={'View ' + product.name + ' details'}>
+        {product.image && !imageFailed
+          ? <img src={product.image} alt={product.name} loading="lazy" onError={() => setImageFailed(true)} />
+          : <span role="img" aria-label="Product image"><Package size={32} /></span>}
+      </Link>
+      <div className="product-card__content">
+        <span className="product-card__match">Matches: {product.matched_terms?.join(', ') || 'Your wellness interests'}</span>
+        <h3 className="product-card__name"><Link to={'/dashboard/product/' + encodeURIComponent(product.slug)}>{product.name}</Link></h3>
+        <p className="product-card__reason">{product.reason}</p>
+        <div className="product-card__price">
+          <strong>{price !== null && price !== undefined ? money.format(price) : 'Price unavailable'}</strong>
+          {hasDiscount && <del>{money.format(mrp)}</del>}
+        </div>
+        <span className={inStock ? 'stock-in-stock' : 'stock-out-of-stock'}>{inStock ? 'In stock' : 'Out of stock'}</span>
+        <div className="product-card__actions">
+          <button
+            className="button button--primary"
+            type="button"
+            disabled={!inStock || adding}
+            onClick={onAdd}
+          >
+            {!inStock ? 'Out of stock' : adding ? 'Adding…' : 'Add to cart'}
+          </button>
+          <Link className="button button--outline" to={'/dashboard/product/' + encodeURIComponent(product.slug)}>Details <ArrowRight size={16} /></Link>
+        </div>
+      </div>
+    </article>
   )
 }
 
@@ -229,7 +575,7 @@ function MarketplaceProductCard({ product, quantity, busy, error, onAdd, onIncre
 
   return (
     <article className="marketplace-card">
-      <Link className="marketplace-card__image" to={'/products/' + encodeURIComponent(product.slug)} aria-label={'View ' + product.name + ' details'}>
+      <Link className="marketplace-card__image" to={'/dashboard/product/' + encodeURIComponent(product.slug)} aria-label={'View ' + product.name + ' details'}>
         {product.image && !imageFailed ? <img src={product.image} alt={product.imageAlt || product.name} loading="lazy" onError={() => setImageFailed(true)} /> : <span role="img" aria-label="Product image unavailable"><Package size={30} aria-hidden="true" /></span>}
       </Link>
       <div className="marketplace-card__content">
@@ -237,7 +583,7 @@ function MarketplaceProductCard({ product, quantity, busy, error, onAdd, onIncre
           <span>{product.category || 'Wellness'}</span>
           <span className={product.inStock ? 'is-in-stock' : 'is-out-of-stock'}>{product.inStock ? (product.lowStock ? 'Low stock' : 'In stock') : 'Out of stock'}</span>
         </div>
-        <h2><Link to={'/products/' + encodeURIComponent(product.slug)}>{product.name}</Link></h2>
+        <h2><Link to={'/dashboard/product/' + encodeURIComponent(product.slug)}>{product.name}</Link></h2>
         {product.description && <p>{product.description}</p>}
         <div className="marketplace-card__price">
           <strong>{product.price === null ? 'Price unavailable' : money.format(product.price)}</strong>
@@ -245,7 +591,7 @@ function MarketplaceProductCard({ product, quantity, busy, error, onAdd, onIncre
           {product.discountPercent > 0 && <span>{product.discountPercent}% off</span>}
         </div>
         <div className="marketplace-card__actions">
-          <Link className="button button--outline marketplace-card__details" to={'/products/' + encodeURIComponent(product.slug)}>Details <ArrowRight size={14} /></Link>
+          <Link className="button button--outline marketplace-card__details" to={'/dashboard/product/' + encodeURIComponent(product.slug)}>Details <ArrowRight size={14} /></Link>
           {quantity > 0 ? (
             <div className="cart-qty marketplace-card__qty" aria-label={'Quantity for ' + product.name}>
               <button type="button" onClick={() => onDecrease(product)} disabled={busy} aria-label={'Decrease quantity for ' + product.name}><Minus size={14} /></button>
@@ -882,7 +1228,7 @@ export function OrderDetailsPage() {
                   )
                   return (
                     <li key={`${item.productId || item.sku || item.name}-${index}`} className="order-item-card">
-                      {item.productSlug ? <Link to={'/products/' + encodeURIComponent(item.productSlug)} className="order-item-card__link">{content}</Link> : <div className="order-item-card__link">{content}</div>}
+                      {item.productSlug ? <Link to={'/dashboard/product/' + encodeURIComponent(item.productSlug)} className="order-item-card__link">{content}</Link> : <div className="order-item-card__link">{content}</div>}
                     </li>
                   )
                 })}

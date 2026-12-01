@@ -1,6 +1,7 @@
 ﻿import { useState } from 'react'
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useNavigate } from 'react-router-dom'
 import { getErrorMessage, getFieldErrors, submitAssessment } from '../services/apiBackend/index.js'
 
 const steps = [
@@ -155,6 +156,7 @@ function AssessmentReview({ answers, onEdit }) {
 
 export function HealthAssessmentPage() {
   const { isPreviewMode } = useAuth()
+  const navigate = useNavigate()
   const [assessment, setAssessment] = useState({ step: 0, answers: {} })
   const [submissionStatus, setSubmissionStatus] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -275,6 +277,7 @@ export function HealthAssessmentPage() {
         const result = await submitAssessment(answers)
         setSubmitted(result)
         setSubmissionStatus(`Assessment submitted successfully. BMI: ${result.bmi}, Age band: ${result.ageBand}.`)
+        navigate('/dashboard/wellness-plan')
       } catch (error) {
         const fieldErrors = getFieldErrors(error)
         setErrors(fieldErrors)

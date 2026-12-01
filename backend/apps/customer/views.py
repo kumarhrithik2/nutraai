@@ -1,4 +1,6 @@
-﻿from adrf.views import APIView
+﻿import logging
+
+from adrf.views import APIView
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.response import Response
@@ -9,9 +11,16 @@ from .serializers import (
     NotificationSerializer,
     PreferencesSerializer,
     SelectPlanSerializer,
+    WellnessActivitySerializer,
+    WellnessActivityCompletionSerializer,
+    WellnessActivityCompletionUpdateSerializer,
+    PersonalizedWellnessPlanSerializer,
+    WellnessCategorySerializer,
+    WeeklyWellnessReportSerializer,
 )
 
 TAG = ["Customer"]
+logger = logging.getLogger(__name__)
 
 
 class MembershipView(APIView):
@@ -270,24 +279,6 @@ class WellnessReportView(APIView):
         })
 
 
-class WellnessPlanView(APIView):
-    async def get(self, request):
-        from apps.assessments import services as assessment_services
-        from apps.core.exceptions import ApiError
-        assessment = await assessment_services.get_latest_assessment(request.user)
-        if assessment is None:
-            raise ApiError("No assessment found.", code="not_found", status_code=404)
-        answers = assessment.answers or {}
-        goals = [GOAL_LABELS.get(g, g.replace('_', ' ').title()) for g in (answers.get('goals') or [])]
-        steps = [f"Focus on: {g}" for g in goals] or ["Complete your assessment to generate a wellness plan."]
-        return Response({
-            "assessment_id": assessment.pk,
-            "created_at": assessment.created_at,
-            "steps": steps,
-            "note": "This plan is based on your assessment goals and is not medical advice.",
-        })
-
-
 class AssistantMessageView(APIView):
     """POST /assistant/messages/ — educational wellness assistant reply."""
 
@@ -316,3 +307,184 @@ class AssistantMessageView(APIView):
                 "created_at": timezone.now().isoformat(),
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# Wellness Knowledge Base Views
+# ---------------------------------------------------------------------------
+
+class WellnessKnowledgeBaseView(APIView):
+    """GET /wellness/knowledge-base/ — nutrient references and condition mappings."""
+
+    @extend_schema(tags=["Wellness"], responses=WellnessCategorySerializer(many=True), summary="Wellness knowledge base")
+    async def get(self, request):
+        from .models import WellnessCategory
+        categories = WellnessCategory.objects.filter(is_active=True).prefetch_related(
+            "condition_mappings__nutrients"
+        )
+        data = WellnessCategorySerializer(categories, many=True).data
+        return Response(data)
+
+
+# ---------------------------------------------------------------------------
+# Personalized Wellness Plan Views
+# ---------------------------------------------------------------------------
+
+class WellnessPlanView(APIView):
+    """GET /wellness-plan/ — user's personalized wellness plan with activities and insights."""
+
+    @extend_schema(tags=["Wellness"], responses=PersonalizedWellnessPlanSerializer, summary="My wellness plan")
+    async def get(self, request):
+        from apps.assessments import services as assessment_services
+        from apps.core.exceptions import ApiError
+        from .models import PersonalizedWellnessPlan
+
+        assessment = await assessment_services.get_latest_assessment(request.user)
+        if assessment is None:
+            raise ApiError("No assessment found. Complete an assessment first.", code="not_found", status_code=404)
+
+        plan = await PersonalizedWellnessPlan.objects.filter(user=request.user, assessment=assessment).afirst()
+        if plan is None:
+            try:
+                plan = await services.generate_wellness_plan(request.user, assessment)
+            except Exception as exc:
+                logger.exception("Wellness plan generation failed for user %s, assessment %s", request.user.pk, assessment.pk)
+                raise ApiError(
+                    "Unable to generate your wellness plan. Please try again.",
+                    code="plan_generation_failed",
+                    status_code=500,
+                ) from exc
+
+        # Prefetch reverse relations so the serializer can access them synchronously
+        # inside this async view without triggering SynchronousOnlyOperation.
+        plan = await PersonalizedWellnessPlan.objects.filter(pk=plan.pk).prefetch_related(
+            "activities", "activity_completions", "activity_completions__activity"
+        ).afirst()
+
+        serializer = PersonalizedWellnessPlanSerializer(plan, context={"request": request})
+        data = serializer.data
+        data["recommendations"] = await _enrich_plan_recommendations(
+            request, data.get("recommendations") or {}
+        )
+        return Response(data)
+
+
+async def _enrich_plan_recommendations(request, recommendations: dict) -> dict:
+    """Re-validate stored product recommendations against the live catalogue.
+
+    Drops products that are now inactive or out of stock and refreshes price, MRP
+    and image so the displayed availability always matches the catalogue API.
+    """
+    products = recommendations.get("products") or []
+    if not products:
+        return recommendations
+
+    ids = [p.get("id") for p in products if p.get("id") is not None]
+    if not ids:
+        return {**recommendations, "products": []}
+
+    from apps.catalog.models import Product
+
+    live = {
+        p.pk: p
+        async for p in Product.objects.filter(pk__in=ids, is_active=True, stock__gt=0)
+        .select_related("category")
+        .prefetch_related("images")
+    }
+
+    enriched = []
+    for item in products:
+        product = live.get(item.get("id"))
+        if product is None:
+            continue
+        image_url = None
+        images = list(product.images.all())
+        if images:
+            raw_url = images[0].image.url
+            image_url = request.build_absolute_uri(raw_url) if raw_url.startswith("/") else raw_url
+        enriched.append({
+            "id": product.pk,
+            "slug": product.slug,
+            "name": product.name,
+            "price": services.json_safe(product.price),
+            "mrp": services.json_safe(product.mrp),
+            "stock": product.stock,
+            "in_stock": True,
+            "image": image_url,
+            "matched_terms": item.get("matched_terms", []),
+            "reason": item.get("reason", ""),
+        })
+
+    return {**recommendations, "products": enriched}
+
+
+class WellnessActivityCompletionView(APIView):
+    """POST /wellness/activities/{activity_id}/complete/ — set activity completion for today.
+
+    Accepts an optional JSON body ``{"completed": true|false}``. When omitted, the
+    current state is toggled. Completion is stored per (user, activity, date) so a
+    repeated call never creates duplicates and completing today does not affect
+    other days.
+    """
+
+    @extend_schema(tags=["Wellness"], request=WellnessActivityCompletionUpdateSerializer, responses={200: WellnessActivityCompletionSerializer}, summary="Set activity completion")
+    async def post(self, request, activity_id: int):
+        from apps.core.exceptions import ApiError
+        from django.utils import timezone
+        from .models import WellnessActivity, WellnessActivityCompletion
+
+        activity = await WellnessActivity.objects.filter(pk=activity_id, is_active=True).select_related("plan").afirst()
+        if activity is None:
+            raise ApiError("Activity not found.", code="not_found", status_code=404)
+
+        if activity.plan.user_id != request.user.id:
+            raise ApiError("Not authorized for this activity.", code="forbidden", status_code=403)
+
+        from django.utils.dateparse import parse_date
+        today = parse_date(str(timezone.now().date()))
+
+        existing = await WellnessActivityCompletion.objects.filter(
+            user=request.user, activity=activity, plan=activity.plan, date=today
+        ).afirst()
+
+        raw = request.data.get("completed", None) if hasattr(request, "data") else None
+        if raw is None:
+            desired = not (existing.completed if existing else False)
+        else:
+            desired = bool(raw)
+
+        now = timezone.now()
+        completion, _created = await WellnessActivityCompletion.objects.aupdate_or_create(
+            user=request.user,
+            activity=activity,
+            plan=activity.plan,
+            date=today,
+            defaults={"completed": desired, "completed_at": now if desired else None},
+        )
+
+        # Cache the already-loaded activity so the serializer does not hit the DB
+        # (which would raise SynchronousOnlyOperation inside this async view).
+        completion.activity = activity
+
+        serializer = WellnessActivityCompletionSerializer(completion)
+        return Response(serializer.data)
+
+
+# ---------------------------------------------------------------------------
+# Weekly Wellness Report Views
+# ---------------------------------------------------------------------------
+
+class WeeklyWellnessReportView(APIView):
+    """GET /wellness/weekly-report/ — latest weekly wellness report."""
+
+    @extend_schema(tags=["Wellness"], responses=WeeklyWellnessReportSerializer, summary="Weekly wellness report")
+    async def get(self, request):
+        from apps.core.exceptions import ApiError
+        from .models import WeeklyWellnessReport
+
+        report = await WeeklyWellnessReport.objects.filter(user=request.user).afirst()
+        if report is None:
+            raise ApiError("No weekly report available yet.", code="not_found", status_code=404)
+
+        serializer = WeeklyWellnessReportSerializer(report)
+        return Response(serializer.data)

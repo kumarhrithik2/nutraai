@@ -102,7 +102,7 @@ function CartPage() {
                 <li className="cart-item" key={item.product.id}>
                   <div className="cart-item__image" aria-hidden="true">{img ? <img src={img} alt="" /> : <Package size={22} />}</div>
                   <div className="cart-item__info">
-                    <h3><Link to={'/products/' + encodeURIComponent(item.product.slug)}>{item.product.name}</Link></h3>
+                    <h3><Link to={'/dashboard/product/' + encodeURIComponent(item.product.slug)}>{item.product.name}</Link></h3>
                     <p>{money.format(item.unitPrice || 0)} each</p>
                     {!item.available && <p className="dashboard-disclaimer">This item is currently unavailable or out of stock.</p>}
                     {atMax && <p className="dashboard-disclaimer">Maximum available quantity reached.</p>}

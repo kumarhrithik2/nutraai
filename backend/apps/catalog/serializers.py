@@ -63,7 +63,10 @@ class ProductImageUploadSerializer(serializers.Serializer):
 
 
 class ProductListSerializer(serializers.ModelSerializer):
-    """Needs: select_related('category'), prefetch_related('images')."""
+    """Needs: select_related('category'), prefetch_related('images').
+
+    Authenticated customer catalogue view — includes pricing and stock fields.
+    """
 
     category = CategoryBriefSerializer(read_only=True)
     image = serializers.SerializerMethodField()
@@ -99,6 +102,26 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     def get_low_stock(self, obj) -> bool:
         return 0 < obj.stock <= 5
+
+
+class PublicProductSerializer(serializers.ModelSerializer):
+    """Public-facing product showcase serializer — basic fields only.
+
+    Excludes pricing, stock, form, and all restricted product details.
+    Used by the public product list endpoint so unauthenticated visitors
+    only see image, name, category and a short teaser description.
+    """
+
+    category = CategoryBriefSerializer(read_only=True)
+    image = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Product
+        fields = ["id", "slug", "name", "short_description", "category", "image"]
+
+    def get_image(self, obj) -> dict | None:
+        images = list(obj.images.all())
+        return ProductImageSerializer(images[0], context=self.context).data if images else None
 
 
 class ProductDetailSerializer(ProductListSerializer):
